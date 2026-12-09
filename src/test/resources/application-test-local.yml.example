@@ -1,0 +1,13 @@
+# Copy this file to src/test/resources/application-test-local.yml (gitignored)
+# and fill in your local MySQL test credentials.
+# Guardrail: Database name MUST end with _test.
+
+spring:
+  datasource:
+    url: jdbc:mysql://localhost:3306/employee_mgmt_test?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+    username: root
+    password: CHANGE_ME_LOCAL_MYSQL_PASSWORD
+
+app:
+  jwt:
+    secret: CHANGE_ME_BASE64_256_BIT_TEST_SECRET_KEY

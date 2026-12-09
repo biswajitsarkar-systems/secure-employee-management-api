@@ -1,0 +1,22 @@
+# Copy this file to src/main/resources/application-local.yml (gitignored)
+# and replace all CHANGE_ME_* values with your local MySQL and dev credentials.
+
+spring:
+  datasource:
+    url: jdbc:mysql://localhost:3306/employee_mgmt?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+    username: root
+    password: CHANGE_ME_LOCAL_MYSQL_PASSWORD
+  jpa:
+    show-sql: false
+
+app:
+  jwt:
+    secret: CHANGE_ME_BASE64_256_BIT_SECRET_KEY
+  bootstrap:
+    enabled: true
+    admin:
+      email: admin@company.local
+      password: CHANGE_ME_ADMIN_PASSWORD_12_CHARS
+    hr:
+      email: hr.manager@company.local
+      password: CHANGE_ME_HR_PASSWORD_12_CHARS

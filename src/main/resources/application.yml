@@ -1,0 +1,56 @@
+spring:
+  application:
+    name: secure-employee-management-api
+  profiles:
+    default: local
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: ${DB_URL:jdbc:mysql://localhost:3306/employee_mgmt?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+        format_sql: false
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: false
+  jackson:
+    time-zone: UTC
+
+server:
+  port: ${SERVER_PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when_authorized
+
+app:
+  jwt:
+    secret: ${APP_JWT_SECRET:}
+    issuer: secure-employee-management-api
+    access-token-expiration-minutes: 15
+    refresh-token-expiration-days: 7
+  security:
+    lockout:
+      max-failed-attempts: 5
+      lock-duration-minutes: 15
+  bootstrap:
+    enabled: false
+    admin:
+      email: ${APP_BOOTSTRAP_ADMIN_EMAIL:}
+      password: ${APP_BOOTSTRAP_ADMIN_PASSWORD:}
+    hr:
+      email: ${APP_BOOTSTRAP_HR_EMAIL:}
+      password: ${APP_BOOTSTRAP_HR_PASSWORD:}

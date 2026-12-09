@@ -1,0 +1,28 @@
+# Compiled output & Maven build
+target/
+!.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+# Local secrets & environment files
+.env
+.env.*
+!.env.example
+src/main/resources/application-local.yml
+src/test/resources/application-test-local.yml
+
+# MySQL Workbench model files
+*.mwb
+*.mwb.bak
+
+# IntelliJ IDEA & IDE metadata
+.idea/
+*.iws
+*.iml
+*.ipr
+out/
+
+# Logs & OS artifacts
+*.log
+.DS_Store
+Thumbs.db
