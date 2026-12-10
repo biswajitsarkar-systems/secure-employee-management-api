@@ -1,0 +1,29 @@
+spring:
+  config:
+    import: optional:classpath:application-test-local.yml
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: ${TEST_DB_URL:jdbc:mysql://localhost:3306/employee_mgmt_test?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
+    username: ${TEST_DB_USERNAME:root}
+    password: ${TEST_DB_PASSWORD:}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    clean-disabled: false
+    locations: classpath:db/migration
+
+app:
+  jwt:
+    secret: ${APP_JWT_SECRET:}
+    issuer: secure-employee-management-api-test
+    access-token-expiration-minutes: 15
+    refresh-token-expiration-days: 7
+  bootstrap:
+    enabled: false
