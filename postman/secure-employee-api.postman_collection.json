@@ -1,0 +1,723 @@
+{
+  "info": {
+    "_postman_id": "a7f2c901-8b4d-4d6f-9c12-200000000001",
+    "name": "Secure Employee Management REST API",
+    "description": "Automated end-to-end Postman test suite covering JWT authentication, refresh token rotation + reuse attack detection, brute-force account lockout (423), RBAC enforcement (401/403), dynamic JPA search filters, optimistic locking (409), soft delete, and RFC 7807 ProblemDetail responses.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "01 - Authentication & Token Lifecycle",
+      "item": [
+        {
+          "name": "01. Register Employee (Default Role)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const suffix = Date.now().toString().slice(-8);",
+                  "pm.environment.set('empUsername', 'emp.' + suffix);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201 Created', () => pm.response.to.have.status(201));",
+                  "pm.test('X-Correlation-ID header is present', () => pm.response.to.have.header('X-Correlation-ID'));",
+                  "const data = pm.response.json();",
+                  "pm.test('Default role is EMPLOYEE and tokens issued', () => {",
+                  "    pm.expect(data.user.role).to.eql('EMPLOYEE');",
+                  "    pm.expect(data.accessToken).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.refreshToken).to.be.a('string').and.not.empty;",
+                  "});",
+                  "pm.environment.set('empAccessToken', data.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{empUsername}}\",\n  \"email\": \"{{empUsername}}@company.local\",\n  \"password\": \"EmpUser#Pass2026!\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/register"
+          }
+        },
+        {
+          "name": "02. Register Weak Password (Negative - 400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400 Bad Request', () => pm.response.to.have.status(400));",
+                  "const data = pm.response.json();",
+                  "pm.test('Returns RFC 7807 ProblemDetail with password error', () => {",
+                  "    pm.expect(data.title).to.eql('Validation Failed');",
+                  "    pm.expect(data.correlationId).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.errors.password).to.include('12-72');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"weak.tester\",\n  \"email\": \"weak.tester@company.local\",\n  \"password\": \"weak123\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/register"
+          }
+        },
+        {
+          "name": "03. Login as ADMIN (Auto-Save Tokens)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test('ADMIN role and Bearer tokens returned', () => {",
+                  "    pm.expect(data.tokenType).to.eql('Bearer');",
+                  "    pm.expect(data.user.role).to.eql('ADMIN');",
+                  "    pm.expect(data.accessToken).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.refreshToken).to.be.a('string').and.not.empty;",
+                  "});",
+                  "pm.environment.set('accessToken', data.accessToken);",
+                  "pm.environment.set('refreshToken', data.refreshToken);",
+                  "pm.environment.set('previousRefreshToken', data.refreshToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"usernameOrEmail\": \"{{adminUsername}}\",\n  \"password\": \"{{adminPassword}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "04. Login as HR_MANAGER (Auto-Save HR Token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test('HR_MANAGER role returned', () => {",
+                  "    pm.expect(data.user.role).to.eql('HR_MANAGER');",
+                  "    pm.expect(data.accessToken).to.be.a('string').and.not.empty;",
+                  "});",
+                  "pm.environment.set('hrAccessToken', data.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"usernameOrEmail\": \"{{hrUsername}}\",\n  \"password\": \"{{hrPassword}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "05. Get Current Profile (/auth/me)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test('Returns authenticated admin profile', () => {",
+                  "    pm.expect(data.username).to.eql(pm.environment.get('adminUsername'));",
+                  "    pm.expect(data.role).to.eql('ADMIN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": "{{baseUrl}}/api/v1/auth/me"
+          }
+        },
+        {
+          "name": "06. Rotate Refresh Token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test('New refresh token differs from previous token', () => {",
+                  "    pm.expect(data.refreshToken).to.not.eql(pm.environment.get('previousRefreshToken'));",
+                  "});",
+                  "pm.environment.set('accessToken', data.accessToken);",
+                  "pm.environment.set('refreshToken', data.refreshToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/refresh"
+          }
+        },
+        {
+          "name": "07. Replay Revoked Refresh Token (Negative - 401 Reuse Detection)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 401 Unauthorized', () => pm.response.to.have.status(401));",
+                  "const data = pm.response.json();",
+                  "pm.test('Detects token reuse and revokes family', () => {",
+                  "    pm.expect(data.detail.toLowerCase()).to.include('reuse detected');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{previousRefreshToken}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/refresh"
+          }
+        },
+        {
+          "name": "08. Re-Login as ADMIN (Fresh Token Family)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.environment.set('accessToken', data.accessToken);",
+                  "pm.environment.set('refreshToken', data.refreshToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"usernameOrEmail\": \"{{adminUsername}}\",\n  \"password\": \"{{adminPassword}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 - Departments CRUD & Integrity Guards",
+      "item": [
+        {
+          "name": "01. List Departments",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Seeded departments returned', () => {",
+                  "    pm.expect(pm.response.json().totalElements).to.be.at.least(5);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": "{{baseUrl}}/api/v1/departments?page=0&size=20&sortBy=id&direction=asc"
+          }
+        },
+        {
+          "name": "02. Delete Department with Active Employees (Negative - 409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409 Conflict', () => pm.response.to.have.status(409));",
+                  "pm.test('Explains active employee constraint', () => {",
+                  "    pm.expect(pm.response.json().detail.toLowerCase()).to.include('active employee');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": "{{baseUrl}}/api/v1/departments/1"
+          }
+        },
+        {
+          "name": "03. Create Temporary Department (ADMIN)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const suffix = Date.now().toString().slice(-6);",
+                  "pm.variables.set('tempDeptCode', 'QA-' + suffix);",
+                  "pm.variables.set('tempDeptName', 'Quality Engineering ' + suffix);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201 Created', () => pm.response.to.have.status(201));",
+                  "const data = pm.response.json();",
+                  "pm.environment.set('createdDeptId', data.id);",
+                  "pm.environment.set('createdDeptVersion', data.version);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"{{tempDeptCode}}\",\n  \"name\": \"{{tempDeptName}}\",\n  \"description\": \"Automated QA verification department\",\n  \"costCenter\": \"CC-9001\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/departments"
+          }
+        },
+        {
+          "name": "04. Delete Empty Department (ADMIN)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 204 No Content', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": "{{baseUrl}}/api/v1/departments/{{createdDeptId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 - Employees CRUD, Search & Optimistic Locking",
+      "item": [
+        {
+          "name": "01. Search Employees with Dynamic Filters",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test('Returns matching ACTIVE ENG employees', () => {",
+                  "    pm.expect(data.totalElements).to.be.at.least(1);",
+                  "    pm.expect(data.content[0].departmentCode).to.eql('ENG');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{hrAccessToken}}" }],
+            "url": "{{baseUrl}}/api/v1/employees?departmentId=1&status=ACTIVE&minSalary=1800000&sortBy=salary&direction=desc"
+          }
+        },
+        {
+          "name": "02. Unsupported Sort Field (Negative - 400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400 Bad Request', () => pm.response.to.have.status(400));",
+                  "pm.test('Rejects non-allowlisted sort field', () => {",
+                  "    pm.expect(pm.response.json().detail).to.include('Unsupported sort field');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{hrAccessToken}}" }],
+            "url": "{{baseUrl}}/api/v1/employees?sortBy=passwordHash"
+          }
+        },
+        {
+          "name": "03. Create Employee (HR_MANAGER)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const suffix = Date.now().toString().slice(-6);",
+                  "pm.environment.set('createdEmployeeCode', 'EMP-' + suffix);",
+                  "pm.environment.set('createdEmployeeEmail', 'runner.' + suffix + '@company.local');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201 Created', () => pm.response.to.have.status(201));",
+                  "const data = pm.response.json();",
+                  "pm.test('Initial version is 0 and createdBy tracked', () => {",
+                  "    pm.expect(data.version).to.eql(0);",
+                  "    pm.expect(data.createdBy).to.eql(pm.environment.get('hrUsername'));",
+                  "});",
+                  "pm.environment.set('createdEmployeeId', data.id);",
+                  "pm.environment.set('createdEmployeeVersion', data.version);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{hrAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"employeeCode\": \"{{createdEmployeeCode}}\",\n  \"firstName\": \"Aarav\",\n  \"lastName\": \"Roy\",\n  \"workEmail\": \"{{createdEmployeeEmail}}\",\n  \"phone\": \"+91-9830109901\",\n  \"jobTitle\": \"Backend Engineer\",\n  \"employmentStatus\": \"ACTIVE\",\n  \"salary\": 1600000.00,\n  \"hireDate\": \"2025-05-15\",\n  \"departmentId\": 1,\n  \"managerId\": 5\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/employees"
+          }
+        },
+        {
+          "name": "04. Patch Employee (Optimistic Lock Version 0 -> 1)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test('Version incremented to 1', () => {",
+                  "    pm.expect(data.version).to.eql(1);",
+                  "    pm.expect(data.jobTitle).to.eql('Senior Backend Engineer');",
+                  "});",
+                  "pm.environment.set('createdEmployeeVersion', data.version);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{hrAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jobTitle\": \"Senior Backend Engineer\",\n  \"salary\": 1850000.00,\n  \"version\": 0\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/employees/{{createdEmployeeId}}"
+          }
+        },
+        {
+          "name": "05. Stale Version Update Rejected (Negative - 409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409 Conflict', () => pm.response.to.have.status(409));",
+                  "pm.test('ProblemDetail reports optimistic lock version mismatch', () => {",
+                  "    pm.expect(pm.response.json().detail.toLowerCase()).to.include('version');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{hrAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"employeeCode\": \"{{createdEmployeeCode}}\",\n  \"firstName\": \"Aarav\",\n  \"lastName\": \"Roy\",\n  \"workEmail\": \"{{createdEmployeeEmail}}\",\n  \"phone\": \"+91-9830109901\",\n  \"jobTitle\": \"Staff Engineer\",\n  \"employmentStatus\": \"ACTIVE\",\n  \"salary\": 2200000.00,\n  \"hireDate\": \"2025-05-15\",\n  \"departmentId\": 1,\n  \"managerId\": 5,\n  \"version\": 0\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/employees/{{createdEmployeeId}}"
+          }
+        },
+        {
+          "name": "06. Soft Delete Employee (ADMIN)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 204 No Content', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": "{{baseUrl}}/api/v1/employees/{{createdEmployeeId}}"
+          }
+        },
+        {
+          "name": "07. Soft-Deleted Employee Hidden (Negative - 404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404 Not Found', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": "{{baseUrl}}/api/v1/employees/{{createdEmployeeId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 - Security, RBAC, Lockout & Audit Logs",
+      "item": [
+        {
+          "name": "01. Unauthenticated Request Blocked (Negative - 401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 401 Unauthorized', () => pm.response.to.have.status(401));",
+                  "pm.test('X-Correlation-ID header present', () => pm.response.to.have.header('X-Correlation-ID'));",
+                  "pm.test('ProblemDetail title is Unauthorized', () => {",
+                  "    pm.expect(pm.response.json().title).to.eql('Unauthorized');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/employees"
+          }
+        },
+        {
+          "name": "02. EMPLOYEE Blocked from Listing Employees (Negative - 403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403 Forbidden', () => pm.response.to.have.status(403));",
+                  "pm.test('ProblemDetail title is Forbidden', () => {",
+                  "    pm.expect(pm.response.json().title).to.eql('Forbidden');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{empAccessToken}}" }],
+            "url": "{{baseUrl}}/api/v1/employees"
+          }
+        },
+        {
+          "name": "03. HR_MANAGER Blocked from Audit Logs (Negative - 403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403 Forbidden', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{hrAccessToken}}" }],
+            "url": "{{baseUrl}}/api/v1/audit-logs"
+          }
+        },
+        {
+          "name": "04. Brute-Force Lockout After 5 Failures (Negative - 423)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const baseUrl = pm.environment.get('baseUrl');",
+                  "const targetUser = pm.environment.get('empUsername');",
+                  "function sendWrongAttempt(attempt) {",
+                  "    if (attempt > 4) return;",
+                  "    pm.sendRequest({",
+                  "        url: baseUrl + '/api/v1/auth/login',",
+                  "        method: 'POST',",
+                  "        header: { 'Content-Type': 'application/json' },",
+                  "        body: {",
+                  "            mode: 'raw',",
+                  "            raw: JSON.stringify({ usernameOrEmail: targetUser, password: 'WrongPassword#999' })",
+                  "        }",
+                  "    }, () => sendWrongAttempt(attempt + 1));",
+                  "}",
+                  "sendWrongAttempt(1);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('5th failed login returns 423 Locked', () => pm.response.to.have.status(423));",
+                  "const data = pm.response.json();",
+                  "pm.test('ProblemDetail includes lockedUntil timestamp', () => {",
+                  "    pm.expect(data.title).to.eql('Account Locked');",
+                  "    pm.expect(data.lockedUntil).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"usernameOrEmail\": \"{{empUsername}}\",\n  \"password\": \"WrongPassword#999\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "05. ADMIN View Security Audit Logs",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Audit log records exist', () => {",
+                  "    pm.expect(pm.response.json().totalElements).to.be.at.least(1);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": "{{baseUrl}}/api/v1/audit-logs?page=0&size=20"
+          }
+        },
+        {
+          "name": "06. Logout Active ADMIN Session",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 204 No Content', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/logout"
+          }
+        }
+      ]
+    }
+  ]
+}
