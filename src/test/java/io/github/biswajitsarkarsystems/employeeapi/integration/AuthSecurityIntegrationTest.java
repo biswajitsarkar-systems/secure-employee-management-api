@@ -9,6 +9,13 @@ import io.github.biswajitsarkarsystems.employeeapi.dto.auth.RegisterRequest;
 import io.github.biswajitsarkarsystems.employeeapi.repository.SecurityAuditLogRepository;
 import io.github.biswajitsarkarsystems.employeeapi.security.CorrelationIdFilter;
 import io.github.biswajitsarkarsystems.employeeapi.support.BaseIntegrationTest;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,6 +27,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -106,7 +114,6 @@ class AuthSecurityIntegrationTest extends BaseIntegrationTest {
                     .andExpect(status().isUnauthorized());
         }
 
-        // 5th failed attempt triggers lockout (423 Locked)
         mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(wrongLogin)))
@@ -115,7 +122,6 @@ class AuthSecurityIntegrationTest extends BaseIntegrationTest {
                 .andExpect(jsonPath("$.title").value("Account Locked"))
                 .andExpect(jsonPath("$.lockedUntil", notNullValue()));
 
-        // Even the correct password is rejected while locked
         LoginRequest validLogin = new LoginRequest(TEST_HR_USERNAME, TEST_HR_PASSWORD);
         mockMvc.perform(post("/api/v1/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -131,7 +137,6 @@ class AuthSecurityIntegrationTest extends BaseIntegrationTest {
     void refreshTokenRotationAndReuseDetection() throws Exception {
         AuthTokens initialTokens = loginAs(TEST_ADMIN_USERNAME, TEST_ADMIN_PASSWORD);
 
-        // Rotate refresh token -> receives token #2
         MvcResult refreshResult = mockMvc.perform(post("/api/v1/auth/refresh")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RefreshTokenRequest(initialTokens.refreshToken()))))
@@ -142,18 +147,58 @@ class AuthSecurityIntegrationTest extends BaseIntegrationTest {
         String rotatedRefreshToken = objectMapper.readTree(refreshResult.getResponse().getContentAsString())
                 .get("refreshToken").asText();
 
-        // Replay old revoked token #1 -> reuse attack detected (401) + family revoked
         mockMvc.perform(post("/api/v1/auth/refresh")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RefreshTokenRequest(initialTokens.refreshToken()))))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.detail", containsString("reuse detected")));
 
-        // Token #2 in the same family must now also be invalid (401)
         mockMvc.perform(post("/api/v1/auth/refresh")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RefreshTokenRequest(rotatedRefreshToken))))
                 .andExpect(status().isUnauthorized());
+
+        var reuseLogs = auditLogRepository.findByEventType(
+                AuditEventType.TOKEN_REUSE_DETECTED, PageRequest.of(0, 10));
+        assertTrue(reuseLogs.getTotalElements() >= 1);
+    }
+
+    @Test
+    @DisplayName("Concurrent refresh requests with same token serialize via PESSIMISTIC_WRITE lock (only one succeeds)")
+    void concurrentRefreshRequestsPreventDoubleRotation() throws Exception {
+        AuthTokens initialTokens = loginAs(TEST_ADMIN_USERNAME, TEST_ADMIN_PASSWORD);
+        String payload = objectMapper.writeValueAsString(new RefreshTokenRequest(initialTokens.refreshToken()));
+
+        CountDownLatch readyLatch = new CountDownLatch(2);
+        CountDownLatch startLatch = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+
+        Callable<Integer> refreshTask = () -> {
+            readyLatch.countDown();
+            startLatch.await(5, TimeUnit.SECONDS);
+            return mockMvc.perform(post("/api/v1/auth/refresh")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(payload))
+                    .andReturn()
+                    .getResponse()
+                    .getStatus();
+        };
+
+        try {
+            Future<Integer> futureOne = executor.submit(refreshTask);
+            Future<Integer> futureTwo = executor.submit(refreshTask);
+
+            assertTrue(readyLatch.await(5, TimeUnit.SECONDS));
+            startLatch.countDown();
+
+            List<Integer> statuses = List.of(
+                    futureOne.get(15, TimeUnit.SECONDS),
+                    futureTwo.get(15, TimeUnit.SECONDS)).stream().sorted().toList();
+
+            assertEquals(List.of(200, 401), statuses);
+        } finally {
+            executor.shutdownNow();
+        }
 
         var reuseLogs = auditLogRepository.findByEventType(
                 AuditEventType.TOKEN_REUSE_DETECTED, PageRequest.of(0, 10));
@@ -166,7 +211,6 @@ class AuthSecurityIntegrationTest extends BaseIntegrationTest {
         AuthTokens sessionOne = loginAs(TEST_ADMIN_USERNAME, TEST_ADMIN_PASSWORD);
         AuthTokens sessionTwo = loginAs(TEST_ADMIN_USERNAME, TEST_ADMIN_PASSWORD);
 
-        // Single-session logout revokes sessionOne only
         mockMvc.perform(post("/api/v1/auth/logout")
                         .header(HttpHeaders.AUTHORIZATION, sessionOne.bearerHeader())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -178,7 +222,6 @@ class AuthSecurityIntegrationTest extends BaseIntegrationTest {
                         .content(objectMapper.writeValueAsString(new RefreshTokenRequest(sessionOne.refreshToken()))))
                 .andExpect(status().isUnauthorized());
 
-        // Logout-all revokes remaining active sessionTwo
         mockMvc.perform(post("/api/v1/auth/logout-all")
                         .header(HttpHeaders.AUTHORIZATION, sessionTwo.bearerHeader()))
                 .andExpect(status().isNoContent());

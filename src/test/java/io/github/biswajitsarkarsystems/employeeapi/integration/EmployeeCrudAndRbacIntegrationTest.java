@@ -188,6 +188,39 @@ class EmployeeCrudAndRbacIntegrationTest extends BaseIntegrationTest {
     }
 
     @Test
+    @DisplayName("PATCH status to TERMINATED immediately disables linked account and revokes all refresh tokens")
+    void patchStatusTerminatedDisablesLinkedAccountAndRevokesTokens() throws Exception {
+        createUserAccount("emp.priya", "priya.sen@company.local", "Emp#StrongPass2026", Role.HR_MANAGER, 8L);
+        AuthTokens empTokens = loginAs("emp.priya", "Emp#StrongPass2026");
+        AuthTokens adminTokens = loginAs(TEST_ADMIN_USERNAME, TEST_ADMIN_PASSWORD);
+
+        EmployeePatchRequest terminatePatch = new EmployeePatchRequest(
+                null, null, EmploymentStatus.TERMINATED, null, null, null, 0L);
+
+        mockMvc.perform(patch("/api/v1/employees/8")
+                        .header(HttpHeaders.AUTHORIZATION, adminTokens.bearerHeader())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(terminatePatch)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.employmentStatus").value("TERMINATED"));
+
+        mockMvc.perform(get("/api/v1/auth/me")
+                        .header(HttpHeaders.AUTHORIZATION, empTokens.bearerHeader()))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new RefreshTokenRequest(empTokens.refreshToken()))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.detail", containsString("disabled or locked")));
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginRequest("emp.priya", "Emp#StrongPass2026"))))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     @DisplayName("ADMIN soft-delete disables linked account, rejects refresh without false reuse alert, and audits")
     void adminSoftDeleteDisablesLinkedAccountAndAudits() throws Exception {
         createUserAccount("emp.verma", "siddharth.verma@company.local", "Emp#StrongPass2026", Role.EMPLOYEE, 7L);
@@ -202,7 +235,6 @@ class EmployeeCrudAndRbacIntegrationTest extends BaseIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, adminTokens.bearerHeader()))
                 .andExpect(status().isNotFound());
 
-        // Linked user can no longer use access token, refresh token, or login
         mockMvc.perform(get("/api/v1/auth/me")
                         .header(HttpHeaders.AUTHORIZATION, empTokens.bearerHeader()))
                 .andExpect(status().isUnauthorized());
@@ -213,7 +245,6 @@ class EmployeeCrudAndRbacIntegrationTest extends BaseIntegrationTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.detail", containsString("disabled or locked")));
 
-        // Verify disabled account refresh did NOT log a false TOKEN_REUSE_DETECTED alert
         long falseReuseAlerts = auditLogRepository
                 .findByEventType(AuditEventType.TOKEN_REUSE_DETECTED, PageRequest.of(0, 10))
                 .getTotalElements();

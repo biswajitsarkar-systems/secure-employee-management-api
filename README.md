@@ -186,7 +186,7 @@ mvn spring-boot:run
 ```powershell
 mvn clean test
 ```
-> Integration tests automatically verify `TestDatabaseGuardrail` (refusing resets on any non-`_test` schema), cleanly migrate `employee_mgmt_test` via Flyway, and execute all **17 JUnit 5 + MockMvc tests**.
+> Integration tests automatically verify `TestDatabaseGuardrail` (refusing resets on any non-`_test` schema), cleanly migrate `employee_mgmt_test` via Flyway, and execute all **19 JUnit 5 + MockMvc tests**.
 
 ### Optional: Run MySQL via Docker Compose
 ```powershell

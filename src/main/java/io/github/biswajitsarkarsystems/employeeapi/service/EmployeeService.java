@@ -174,6 +174,12 @@ public class EmployeeService {
         employee.setManager(manager);
 
         Employee saved = employeeRepository.saveAndFlush(employee);
+        EmployeeResponse response = EmployeeResponse.fromEntity(saved);
+
+        String deprovisionDetails = "";
+        if (saved.getEmploymentStatus() == EmploymentStatus.TERMINATED) {
+            deprovisionDetails = deprovisionLinkedAccount(saved.getId(), Instant.now());
+        }
 
         auditService.record(
                 AuditEventType.EMPLOYEE_UPDATED,
@@ -181,9 +187,10 @@ public class EmployeeService {
                 "Employee",
                 String.valueOf(saved.getId()),
                 clientIp,
-                "Updated employee " + saved.getEmployeeCode() + " (version " + saved.getVersion() + ")");
+                "Updated employee " + saved.getEmployeeCode() + " (version " + saved.getVersion() + ")"
+                        + deprovisionDetails);
 
-        return EmployeeResponse.fromEntity(saved);
+        return response;
     }
 
     @Transactional
@@ -213,6 +220,12 @@ public class EmployeeService {
         }
 
         Employee saved = employeeRepository.saveAndFlush(employee);
+        EmployeeResponse response = EmployeeResponse.fromEntity(saved);
+
+        String deprovisionDetails = "";
+        if (saved.getEmploymentStatus() == EmploymentStatus.TERMINATED) {
+            deprovisionDetails = deprovisionLinkedAccount(saved.getId(), Instant.now());
+        }
 
         auditService.record(
                 AuditEventType.EMPLOYEE_UPDATED,
@@ -220,9 +233,10 @@ public class EmployeeService {
                 "Employee",
                 String.valueOf(saved.getId()),
                 clientIp,
-                "Patched employee " + saved.getEmployeeCode() + " (version " + saved.getVersion() + ")");
+                "Patched employee " + saved.getEmployeeCode() + " (version " + saved.getVersion() + ")"
+                        + deprovisionDetails);
 
-        return EmployeeResponse.fromEntity(saved);
+        return response;
     }
 
     @Transactional
@@ -231,27 +245,36 @@ public class EmployeeService {
                 .orElseThrow(() -> new ResourceNotFoundException("Employee not found with id: " + id));
 
         Instant now = Instant.now();
+        String employeeCode = employee.getEmployeeCode();
+        String workEmail = employee.getWorkEmail();
+        Long employeeId = employee.getId();
+
         employee.softDelete(now);
         employeeRepository.saveAndFlush(employee);
 
-        // Immediately disable any linked login account and revoke active refresh tokens
-        StringBuilder details = new StringBuilder(
-                "Soft-deleted employee " + employee.getEmployeeCode() + " (" + employee.getWorkEmail() + ")");
-        userAccountRepository.findByEmployeeId(employee.getId()).ifPresent(account -> {
-            account.setEnabled(false);
-            userAccountRepository.save(account);
-            int revoked = refreshTokenRepository.revokeAllActiveTokensForUser(account.getId(), now);
-            details.append("; disabled linked account '").append(account.getUsername())
-                    .append("' and revoked ").append(revoked).append(" active refresh token(s)");
-        });
+        String deprovisionDetails = deprovisionLinkedAccount(employeeId, now);
 
         auditService.record(
                 AuditEventType.EMPLOYEE_SOFT_DELETED,
                 actorUsername,
                 "Employee",
-                String.valueOf(employee.getId()),
+                String.valueOf(employeeId),
                 clientIp,
-                details.toString());
+                "Soft-deleted employee " + employeeCode + " (" + workEmail + ")" + deprovisionDetails);
+    }
+
+    private String deprovisionLinkedAccount(Long employeeId, Instant now) {
+        StringBuilder details = new StringBuilder();
+        userAccountRepository.findByEmployeeId(employeeId).ifPresent(account -> {
+            if (account.isEnabled()) {
+                account.setEnabled(false);
+                userAccountRepository.saveAndFlush(account);
+            }
+            int revoked = refreshTokenRepository.revokeAllActiveTokensForUser(account.getId(), now);
+            details.append("; disabled linked account '").append(account.getUsername())
+                    .append("' and revoked ").append(revoked).append(" active refresh token(s)");
+        });
+        return details.toString();
     }
 
     private void verifyOptimisticLockVersion(Employee employee, Long expectedVersion) {
