@@ -49,7 +49,7 @@ class EmployeeSearchAndDepartmentIntegrationTest extends BaseIntegrationTest {
     }
 
     @Test
-    @DisplayName("Search enforces sort-field allowlist (400), salary range validation (400), and max page size cap (100)")
+    @DisplayName("Search enforces sort-field allowlist (400), salary range validation (400), page size cap (100), and LIKE escaping")
     void searchGuardrailsEnforced() throws Exception {
         AuthTokens hrTokens = loginAs(TEST_HR_USERNAME, TEST_HR_PASSWORD);
 
@@ -73,6 +73,13 @@ class EmployeeSearchAndDepartmentIntegrationTest extends BaseIntegrationTest {
                         .param("size", "500"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.size").value(100));
+
+        // Escaped LIKE wildcard '%' matches literally (0 rows instead of all employees)
+        mockMvc.perform(get("/api/v1/employees")
+                        .header(HttpHeaders.AUTHORIZATION, hrTokens.bearerHeader())
+                        .param("q", "%"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(0));
     }
 
     @Test

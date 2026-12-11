@@ -1,0 +1,10 @@
+# Production profile hardening: disables public Swagger/OpenAPI docs and dev account bootstrap.
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+app:
+  bootstrap:
+    enabled: false

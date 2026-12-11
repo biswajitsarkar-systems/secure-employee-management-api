@@ -1,11 +1,15 @@
 package io.github.biswajitsarkarsystems.employeeapi.integration;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import io.github.biswajitsarkarsystems.employeeapi.domain.entity.UserAccount;
 import io.github.biswajitsarkarsystems.employeeapi.domain.enums.EmploymentStatus;
 import io.github.biswajitsarkarsystems.employeeapi.domain.enums.Role;
+import io.github.biswajitsarkarsystems.employeeapi.dto.auth.LoginRequest;
+import io.github.biswajitsarkarsystems.employeeapi.dto.auth.RefreshTokenRequest;
 import io.github.biswajitsarkarsystems.employeeapi.dto.employee.EmployeeCreateRequest;
 import io.github.biswajitsarkarsystems.employeeapi.dto.employee.EmployeePatchRequest;
 import io.github.biswajitsarkarsystems.employeeapi.dto.employee.EmployeeUpdateRequest;
+import io.github.biswajitsarkarsystems.employeeapi.dto.user.UserRoleUpdateRequest;
 import io.github.biswajitsarkarsystems.employeeapi.support.BaseIntegrationTest;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -34,23 +38,54 @@ class EmployeeCrudAndRbacIntegrationTest extends BaseIntegrationTest {
         createUserAccount("emp.sneha", "sneha.banerjee@company.local", "Emp#StrongPass2026", Role.EMPLOYEE, 6L);
         AuthTokens empTokens = loginAs("emp.sneha", "Emp#StrongPass2026");
 
-        // Owner access allowed (employeeId = 6)
         mockMvc.perform(get("/api/v1/employees/6")
                         .header(HttpHeaders.AUTHORIZATION, empTokens.bearerHeader()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.employeeCode").value("EMP-1006"))
                 .andExpect(jsonPath("$.departmentCode").value("ENG"));
 
-        // Accessing another employee's record -> 403 Forbidden
         mockMvc.perform(get("/api/v1/employees/5")
                         .header(HttpHeaders.AUTHORIZATION, empTokens.bearerHeader()))
                 .andExpect(status().isForbidden())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
 
-        // Listing all employees -> 403 Forbidden
         mockMvc.perform(get("/api/v1/employees")
                         .header(HttpHeaders.AUTHORIZATION, empTokens.bearerHeader()))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("ADMIN can update user role & employee link (logging ROLE_CHANGED); HR_MANAGER receives 403")
+    void adminRoleUpdateAndEmployeeLinking() throws Exception {
+        UserAccount unlinkedUser = createUserAccount(
+                "emp.siddharth", "siddharth.verma@company.local", "Emp#StrongPass2026", Role.EMPLOYEE, null);
+        AuthTokens adminTokens = loginAs(TEST_ADMIN_USERNAME, TEST_ADMIN_PASSWORD);
+        AuthTokens hrTokens = loginAs(TEST_HR_USERNAME, TEST_HR_PASSWORD);
+
+        UserRoleUpdateRequest roleUpdate = new UserRoleUpdateRequest(Role.HR_MANAGER, 7L, false);
+
+        // HR_MANAGER is forbidden from changing roles
+        mockMvc.perform(patch("/api/v1/users/" + unlinkedUser.getId() + "/role")
+                        .header(HttpHeaders.AUTHORIZATION, hrTokens.bearerHeader())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(roleUpdate)))
+                .andExpect(status().isForbidden());
+
+        // ADMIN promotes and links user to employee 7
+        mockMvc.perform(patch("/api/v1/users/" + unlinkedUser.getId() + "/role")
+                        .header(HttpHeaders.AUTHORIZATION, adminTokens.bearerHeader())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(roleUpdate)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("HR_MANAGER"))
+                .andExpect(jsonPath("$.employeeId").value(7));
+
+        // ROLE_CHANGED audit log recorded
+        mockMvc.perform(get("/api/v1/audit-logs")
+                        .header(HttpHeaders.AUTHORIZATION, adminTokens.bearerHeader())
+                        .param("eventType", "ROLE_CHANGED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1));
     }
 
     @Test
@@ -84,7 +119,6 @@ class EmployeeCrudAndRbacIntegrationTest extends BaseIntegrationTest {
         JsonNode created = objectMapper.readTree(createResult.getResponse().getContentAsString());
         long employeeId = created.get("id").asLong();
 
-        // First PATCH with version 0 -> succeeds and increments version to 1
         EmployeePatchRequest validPatch = new EmployeePatchRequest(
                 null,
                 "Senior Backend Engineer",
@@ -102,7 +136,6 @@ class EmployeeCrudAndRbacIntegrationTest extends BaseIntegrationTest {
                 .andExpect(jsonPath("$.jobTitle").value("Senior Backend Engineer"))
                 .andExpect(jsonPath("$.version").value(1));
 
-        // Stale PUT with old version 0 -> 409 Conflict
         EmployeeUpdateRequest staleUpdate = new EmployeeUpdateRequest(
                 "EMP-2001",
                 "Nikhil",
@@ -125,20 +158,37 @@ class EmployeeCrudAndRbacIntegrationTest extends BaseIntegrationTest {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.detail", containsString("version")));
 
-        // HR_MANAGER cannot soft-delete employee (ADMIN only -> 403)
         mockMvc.perform(delete("/api/v1/employees/" + employeeId)
                         .header(HttpHeaders.AUTHORIZATION, hrTokens.bearerHeader()))
                 .andExpect(status().isForbidden());
 
-        // HR_MANAGER cannot access audit logs (ADMIN only -> 403)
         mockMvc.perform(get("/api/v1/audit-logs")
                         .header(HttpHeaders.AUTHORIZATION, hrTokens.bearerHeader()))
                 .andExpect(status().isForbidden());
     }
 
     @Test
-    @DisplayName("ADMIN soft-deletes employee, hides from standard GET, exposes via includeDeleted, and records audit log")
-    void adminSoftDeleteAndAuditTrail() throws Exception {
+    @DisplayName("Circular manager hierarchy (A -> B -> A) is rejected with 400 Bad Request")
+    void rejectsCircularManagerHierarchy() throws Exception {
+        AuthTokens adminTokens = loginAs(TEST_ADMIN_USERNAME, TEST_ADMIN_PASSWORD);
+
+        // Seeded hierarchy: Employee 6 -> reports to 5 -> reports to 1.
+        // Attempting to make Employee 1 report to Employee 6 creates a cycle (1 -> 6 -> 5 -> 1).
+        EmployeePatchRequest cyclicPatch = new EmployeePatchRequest(null, null, null, null, null, 6L, 0L);
+
+        mockMvc.perform(patch("/api/v1/employees/1")
+                        .header(HttpHeaders.AUTHORIZATION, adminTokens.bearerHeader())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(cyclicPatch)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail", containsString("Circular manager hierarchy")));
+    }
+
+    @Test
+    @DisplayName("ADMIN soft-delete hides employee, disables linked user account, revokes refresh tokens, and audits")
+    void adminSoftDeleteDisablesLinkedAccountAndAudits() throws Exception {
+        createUserAccount("emp.verma", "siddharth.verma@company.local", "Emp#StrongPass2026", Role.EMPLOYEE, 7L);
+        AuthTokens empTokens = loginAs("emp.verma", "Emp#StrongPass2026");
         AuthTokens adminTokens = loginAs(TEST_ADMIN_USERNAME, TEST_ADMIN_PASSWORD);
 
         mockMvc.perform(delete("/api/v1/employees/7")
@@ -149,6 +199,21 @@ class EmployeeCrudAndRbacIntegrationTest extends BaseIntegrationTest {
         mockMvc.perform(get("/api/v1/employees/7")
                         .header(HttpHeaders.AUTHORIZATION, adminTokens.bearerHeader()))
                 .andExpect(status().isNotFound());
+
+        // Linked user can no longer use access token, refresh token, or login
+        mockMvc.perform(get("/api/v1/auth/me")
+                        .header(HttpHeaders.AUTHORIZATION, empTokens.bearerHeader()))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new RefreshTokenRequest(empTokens.refreshToken()))))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginRequest("emp.verma", "Emp#StrongPass2026"))))
+                .andExpect(status().isUnauthorized());
 
         // Visible when includeDeleted=true
         mockMvc.perform(get("/api/v1/employees")

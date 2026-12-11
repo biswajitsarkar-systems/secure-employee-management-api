@@ -19,6 +19,7 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -33,7 +34,7 @@ class AuthSecurityIntegrationTest extends BaseIntegrationTest {
     private SecurityAuditLogRepository auditLogRepository;
 
     @Test
-    @DisplayName("Register auto-links matching employee work_email, assigns EMPLOYEE role, and returns tokens")
+    @DisplayName("Register assigns default EMPLOYEE role without unverified employee auto-linking")
     void registerSuccessAndMeEndpoint() throws Exception {
         RegisterRequest registerRequest = new RegisterRequest(
                 "sneha.banerjee",
@@ -49,7 +50,7 @@ class AuthSecurityIntegrationTest extends BaseIntegrationTest {
                 .andExpect(jsonPath("$.accessToken", notNullValue()))
                 .andExpect(jsonPath("$.refreshToken", notNullValue()))
                 .andExpect(jsonPath("$.user.role").value("EMPLOYEE"))
-                .andExpect(jsonPath("$.user.employeeId").value(6))
+                .andExpect(jsonPath("$.user.employeeId", nullValue()))
                 .andReturn();
 
         JsonNode json = objectMapper.readTree(result.getResponse().getContentAsString());
@@ -59,7 +60,12 @@ class AuthSecurityIntegrationTest extends BaseIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.username").value("sneha.banerjee"))
-                .andExpect(jsonPath("$.employeeId").value(6));
+                .andExpect(jsonPath("$.employeeId", nullValue()));
+
+        // Security check: registering with a colleague's work_email must NOT grant access to their employee record
+        mockMvc.perform(get("/api/v1/employees/6")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isForbidden());
     }
 
     @Test

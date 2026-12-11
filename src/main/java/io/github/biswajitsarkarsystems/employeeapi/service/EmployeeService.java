@@ -14,10 +14,13 @@ import io.github.biswajitsarkarsystems.employeeapi.exception.ConflictException;
 import io.github.biswajitsarkarsystems.employeeapi.exception.ResourceNotFoundException;
 import io.github.biswajitsarkarsystems.employeeapi.repository.DepartmentRepository;
 import io.github.biswajitsarkarsystems.employeeapi.repository.EmployeeRepository;
+import io.github.biswajitsarkarsystems.employeeapi.repository.RefreshTokenRepository;
+import io.github.biswajitsarkarsystems.employeeapi.repository.UserAccountRepository;
 import io.github.biswajitsarkarsystems.employeeapi.repository.spec.EmployeeSpecifications;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
@@ -39,14 +42,20 @@ public class EmployeeService {
 
     private final EmployeeRepository employeeRepository;
     private final DepartmentRepository departmentRepository;
+    private final UserAccountRepository userAccountRepository;
+    private final RefreshTokenRepository refreshTokenRepository;
     private final SecurityAuditService auditService;
 
     public EmployeeService(
             EmployeeRepository employeeRepository,
             DepartmentRepository departmentRepository,
+            UserAccountRepository userAccountRepository,
+            RefreshTokenRepository refreshTokenRepository,
             SecurityAuditService auditService) {
         this.employeeRepository = employeeRepository;
         this.departmentRepository = departmentRepository;
+        this.userAccountRepository = userAccountRepository;
+        this.refreshTokenRepository = refreshTokenRepository;
         this.auditService = auditService;
     }
 
@@ -221,8 +230,20 @@ public class EmployeeService {
         Employee employee = employeeRepository.findWithDetailsByIdAndDeletedAtIsNull(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Employee not found with id: " + id));
 
-        employee.softDelete(Instant.now());
+        Instant now = Instant.now();
+        employee.softDelete(now);
         employeeRepository.saveAndFlush(employee);
+
+        // Immediately disable any linked login account and revoke active refresh tokens
+        StringBuilder details = new StringBuilder(
+                "Soft-deleted employee " + employee.getEmployeeCode() + " (" + employee.getWorkEmail() + ")");
+        userAccountRepository.findByEmployeeId(employee.getId()).ifPresent(account -> {
+            account.setEnabled(false);
+            userAccountRepository.save(account);
+            int revoked = refreshTokenRepository.revokeAllActiveTokensForUser(account.getId(), now);
+            details.append("; disabled linked account '").append(account.getUsername())
+                    .append("' and revoked ").append(revoked).append(" active refresh token(s)");
+        });
 
         auditService.record(
                 AuditEventType.EMPLOYEE_SOFT_DELETED,
@@ -230,7 +251,7 @@ public class EmployeeService {
                 "Employee",
                 String.valueOf(employee.getId()),
                 clientIp,
-                "Soft-deleted employee " + employee.getEmployeeCode() + " (" + employee.getWorkEmail() + ")");
+                details.toString());
     }
 
     private void verifyOptimisticLockVersion(Employee employee, Long expectedVersion) {
@@ -253,8 +274,24 @@ public class EmployeeService {
         if (selfEmployeeId != null && selfEmployeeId.equals(managerId)) {
             throw new BadRequestException("An employee cannot be assigned as their own manager.");
         }
-        return employeeRepository.findWithDetailsByIdAndDeletedAtIsNull(managerId)
+        Employee manager = employeeRepository.findWithDetailsByIdAndDeletedAtIsNull(managerId)
                 .orElseThrow(() -> new ResourceNotFoundException("Manager not found with id: " + managerId));
+
+        if (selfEmployeeId != null) {
+            Set<Long> visited = new HashSet<>();
+            Employee ancestor = manager;
+            while (ancestor != null) {
+                if (selfEmployeeId.equals(ancestor.getId())) {
+                    throw new BadRequestException(
+                            "Circular manager hierarchy detected: an employee cannot report directly or indirectly to themselves.");
+                }
+                if (!visited.add(ancestor.getId())) {
+                    break;
+                }
+                ancestor = ancestor.getManager();
+            }
+        }
+        return manager;
     }
 
     private Pageable buildSafePageable(int page, int size, String sortBy, String direction) {

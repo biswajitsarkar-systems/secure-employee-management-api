@@ -1,6 +1,5 @@
 package io.github.biswajitsarkarsystems.employeeapi.service;
 
-import io.github.biswajitsarkarsystems.employeeapi.domain.entity.Employee;
 import io.github.biswajitsarkarsystems.employeeapi.domain.entity.RefreshToken;
 import io.github.biswajitsarkarsystems.employeeapi.domain.entity.UserAccount;
 import io.github.biswajitsarkarsystems.employeeapi.domain.enums.AuditEventType;
@@ -14,7 +13,6 @@ import io.github.biswajitsarkarsystems.employeeapi.exception.AuthenticationFaile
 import io.github.biswajitsarkarsystems.employeeapi.exception.ConflictException;
 import io.github.biswajitsarkarsystems.employeeapi.exception.InvalidTokenException;
 import io.github.biswajitsarkarsystems.employeeapi.exception.ResourceNotFoundException;
-import io.github.biswajitsarkarsystems.employeeapi.repository.EmployeeRepository;
 import io.github.biswajitsarkarsystems.employeeapi.repository.RefreshTokenRepository;
 import io.github.biswajitsarkarsystems.employeeapi.repository.UserAccountRepository;
 import io.github.biswajitsarkarsystems.employeeapi.security.AppSecurityProperties;
@@ -22,7 +20,6 @@ import io.github.biswajitsarkarsystems.employeeapi.security.JwtService;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Locale;
-import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -36,7 +33,6 @@ public class AuthService {
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
 
     private final UserAccountRepository userAccountRepository;
-    private final EmployeeRepository employeeRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
@@ -45,14 +41,12 @@ public class AuthService {
 
     public AuthService(
             UserAccountRepository userAccountRepository,
-            EmployeeRepository employeeRepository,
             RefreshTokenRepository refreshTokenRepository,
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
             AppSecurityProperties properties,
             SecurityAuditService auditService) {
         this.userAccountRepository = userAccountRepository;
-        this.employeeRepository = employeeRepository;
         this.refreshTokenRepository = refreshTokenRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
@@ -80,14 +74,8 @@ public class AuthService {
         account.setRole(Role.EMPLOYEE);
         account.setEnabled(true);
         account.setLastLoginAt(now);
-
-        // Auto-link to an unlinked active employee profile if work_email matches
-        Optional<Employee> matchingEmployee =
-                employeeRepository.findByWorkEmailIgnoreCaseAndDeletedAtIsNull(normalizedEmail);
-        if (matchingEmployee.isPresent()
-                && !userAccountRepository.existsByEmployeeId(matchingEmployee.get().getId())) {
-            account.setEmployee(matchingEmployee.get());
-        }
+        // Security: Do NOT auto-link to an Employee record by unverified email.
+        // An administrator explicitly links accounts via PATCH /api/v1/users/{id}/role.
 
         UserAccount saved = userAccountRepository.save(account);
         String familyId = UUID.randomUUID().toString();
@@ -100,7 +88,7 @@ public class AuthService {
                 "UserAccount",
                 String.valueOf(saved.getId()),
                 clientIp,
-                "New user registered with default EMPLOYEE role");
+                "New user registered with default EMPLOYEE role (unlinked)");
 
         return AuthTokenResponse.bearer(
                 accessToken,

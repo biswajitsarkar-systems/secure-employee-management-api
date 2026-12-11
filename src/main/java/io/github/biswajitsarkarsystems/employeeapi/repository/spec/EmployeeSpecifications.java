@@ -13,6 +13,8 @@ import org.springframework.data.jpa.domain.Specification;
 
 public final class EmployeeSpecifications {
 
+    private static final char LIKE_ESCAPE_CHAR = '\\';
+
     private EmployeeSpecifications() {
     }
 
@@ -34,18 +36,19 @@ public final class EmployeeSpecifications {
             }
 
             if (query != null && !query.isBlank()) {
-                String pattern = "%" + query.trim().toLowerCase(Locale.ROOT) + "%";
+                String escaped = escapeLikeWildcards(query.trim().toLowerCase(Locale.ROOT));
+                String pattern = "%" + escaped + "%";
                 Expression<String> fullName = cb.concat(
                         cb.concat(cb.lower(root.get("firstName")), " "),
                         cb.lower(root.get("lastName")));
 
                 predicates.add(cb.or(
-                        cb.like(cb.lower(root.get("firstName")), pattern),
-                        cb.like(cb.lower(root.get("lastName")), pattern),
-                        cb.like(fullName, pattern),
-                        cb.like(cb.lower(root.get("workEmail")), pattern),
-                        cb.like(cb.lower(root.get("employeeCode")), pattern),
-                        cb.like(cb.lower(root.get("jobTitle")), pattern)
+                        cb.like(cb.lower(root.get("firstName")), pattern, LIKE_ESCAPE_CHAR),
+                        cb.like(cb.lower(root.get("lastName")), pattern, LIKE_ESCAPE_CHAR),
+                        cb.like(fullName, pattern, LIKE_ESCAPE_CHAR),
+                        cb.like(cb.lower(root.get("workEmail")), pattern, LIKE_ESCAPE_CHAR),
+                        cb.like(cb.lower(root.get("employeeCode")), pattern, LIKE_ESCAPE_CHAR),
+                        cb.like(cb.lower(root.get("jobTitle")), pattern, LIKE_ESCAPE_CHAR)
                 ));
             }
 
@@ -75,5 +78,12 @@ public final class EmployeeSpecifications {
 
             return cb.and(predicates.toArray(new Predicate[0]));
         };
+    }
+
+    private static String escapeLikeWildcards(String input) {
+        return input
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
     }
 }

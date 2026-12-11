@@ -12,6 +12,8 @@ public interface UserAccountRepository extends JpaRepository<UserAccount, Long> 
 
     Optional<UserAccount> findByEmailIgnoreCase(String email);
 
+    Optional<UserAccount> findByEmployeeId(Long employeeId);
+
     @Query("""
             SELECT u FROM UserAccount u
             LEFT JOIN FETCH u.employee
@@ -32,4 +34,6 @@ public interface UserAccountRepository extends JpaRepository<UserAccount, Long> 
     boolean existsByEmailIgnoreCase(String email);
 
     boolean existsByEmployeeId(Long employeeId);
+
+    boolean existsByEmployeeIdAndIdNot(Long employeeId, Long id);
 }

@@ -37,17 +37,16 @@ public class SecurityAuditService {
         auditLogRepository.save(entry);
     }
 
+    /**
+     * Uses servlet remoteAddr directly rather than blindly trusting raw X-Forwarded-For headers.
+     * Behind a trusted reverse proxy, configure server.forward-headers-strategy=framework and trusted proxies.
+     */
     public String extractClientIp(HttpServletRequest request) {
         if (request == null) {
             return "unknown";
         }
-        String forwardedFor = request.getHeader("X-Forwarded-For");
-        if (forwardedFor != null && !forwardedFor.isBlank()) {
-            String firstHop = forwardedFor.split(",")[0].trim();
-            return firstHop.length() > 45 ? firstHop.substring(0, 45) : firstHop;
-        }
         String remoteAddr = request.getRemoteAddr();
-        if (remoteAddr == null) {
+        if (remoteAddr == null || remoteAddr.isBlank()) {
             return "unknown";
         }
         return remoteAddr.length() > 45 ? remoteAddr.substring(0, 45) : remoteAddr;
