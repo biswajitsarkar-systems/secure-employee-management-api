@@ -19,7 +19,7 @@ Production-grade **Secure Employee Management REST API** built for **Week 15 of 
 | **Repositories, `@EntityGraph` & Dynamic `Specification`** | [`EmployeeRepository.java`](src/main/java/io/github/biswajitsarkarsystems/employeeapi/repository/EmployeeRepository.java), [`EmployeeSpecifications.java`](src/main/java/io/github/biswajitsarkarsystems/employeeapi/repository/spec/EmployeeSpecifications.java) | `EmployeeSearchAndDepartmentIntegrationTest` |
 | **BCrypt (Cost 12), Strong Password & Brute-Force Lockout (`423`)** | [`StrongPasswordValidator.java`](src/main/java/io/github/biswajitsarkarsystems/employeeapi/validation/StrongPasswordValidator.java), [`AuthService.java`](src/main/java/io/github/biswajitsarkarsystems/employeeapi/service/AuthService.java) | `AuthSecurityIntegrationTest` + Postman `04.04` |
 | **Stateless JWT + Refresh Rotation & Family Revocation** | [`JwtService.java`](src/main/java/io/github/biswajitsarkarsystems/employeeapi/security/JwtService.java), [`JwtAuthenticationFilter.java`](src/main/java/io/github/biswajitsarkarsystems/employeeapi/security/JwtAuthenticationFilter.java) | `AuthSecurityIntegrationTest` + Postman `01.06-07` |
-| **RBAC Matrix, Admin Role/Link API & BOLA Guard** | [`EmployeeController.java`](src/main/java/io/github/biswajitsarkarsystems/employeeapi/controller/EmployeeController.java), [`UserAccountController.java`](src/main/java/io/github/biswajitsarkarsystems/employeeapi/controller/UserAccountController.java), [`EmployeeSecurityService.java`](src/main/java/io/github/biswajitsarkarsystems/employeeapi/security/EmployeeSecurityService.java) | `EmployeeCrudAndRbacIntegrationTest` + Postman `04.01-03` |
+| **RBAC Matrix, Admin Role/Link API & BOLA Guard** | [`EmployeeController.java`](src/main/java/io/github/biswajitsarkarsystems/employeeapi/controller/EmployeeController.java), [`UserAccountController.java`](src/main/java/io/github/biswajitsarkarsystems/employeeapi/controller/UserAccountController.java), [`EmployeeSecurityService.java`](src/main/java/io/github/biswajitsarkarsystems/employeeapi/security/EmployeeSecurityService.java) | `EmployeeCrudAndRbacIntegrationTest` + Postman `04.01-07` |
 | **Termination Deprovisioning & Manager Cycle Guard** | [`EmployeeService.java`](src/main/java/io/github/biswajitsarkarsystems/employeeapi/service/EmployeeService.java) | `EmployeeCrudAndRbacIntegrationTest` |
 | **RFC 7807 `ProblemDetail` + `X-Correlation-ID` Tracing** | [`GlobalExceptionHandler.java`](src/main/java/io/github/biswajitsarkarsystems/employeeapi/exception/GlobalExceptionHandler.java), [`CorrelationIdFilter.java`](src/main/java/io/github/biswajitsarkarsystems/employeeapi/security/CorrelationIdFilter.java) | All `400/401/403/404/409/423` tests |
 | **OpenAPI 3.1 / Swagger UI (`prod`-hardened)** | [`OpenApiConfig.java`](src/main/java/io/github/biswajitsarkarsystems/employeeapi/config/OpenApiConfig.java), [`application-prod.yml`](src/main/resources/application-prod.yml) | `http://localhost:8081/swagger-ui/index.html` |
@@ -29,10 +29,10 @@ Production-grade **Secure Employee Management REST API** built for **Week 15 of 
 
 ## Submission Artifacts Index
 
-- **Security Architecture & Threat Model (OWASP API Top 10 + RBAC Matrix + Design Trade-Offs):** [`docs/security-architecture.md`](docs/security-architecture.md)
+- **Security Architecture & Threat Model (OWASP API Top 10 + STRIDE + RBAC Matrix + Trade-Offs):** [`docs/security-architecture.md`](docs/security-architecture.md)
 - **Standalone Database Scripts:** [`sql/00_create_databases.sql`](sql/00_create_databases.sql) | [`sql/schema.sql`](sql/schema.sql) (complete 3NF DDL + reference seed data)
 - **Flyway SQL Migrations:** [`src/main/resources/db/migration/V1__init_schema.sql`](src/main/resources/db/migration/V1__init_schema.sql) | [`V2__seed_data.sql`](src/main/resources/db/migration/V2__seed_data.sql)
-- **Automated Postman Collection & Local Environment:** [`postman/secure-employee-api.postman_collection.json`](postman/secure-employee-api.postman_collection.json) | [`postman/local.postman_environment.json`](postman/local.postman_environment.json)
+- **Automated Postman Collection & Local Environment (28 Requests / 51 Assertions):** [`postman/secure-employee-api.postman_collection.json`](postman/secure-employee-api.postman_collection.json) | [`postman/local.postman_environment.json`](postman/local.postman_environment.json)
 - **Optional Docker MySQL 8 Setup:** [`docker/docker-compose.yml`](docker/docker-compose.yml) | [`.env.example`](.env.example)
 
 ---
@@ -137,12 +137,12 @@ sequenceDiagram
     end
 
     Client->>API: POST /refresh (RT1)
-    API->>DB: Revoke RT1, link & store SHA-256(RT2) in family F1
+    API->>DB: Verify enabled/unlocked -> revoke RT1, link & store SHA-256(RT2) in family F1
     API-->>Client: 200 OK (New Access JWT + RT2)
 
     Note over Client,DB: Stolen/Replayed Token Detection
     Client->>API: POST /refresh (Replayed RT1)
-    API->>DB: RT1 already revoked -> Revoke ALL tokens in F1 + log TOKEN_REUSE_DETECTED
+    API->>DB: Active account + RT1 already revoked -> Revoke ALL tokens in F1 + log TOKEN_REUSE_DETECTED
     API-->>Client: 401 Unauthorized
 ```
 
@@ -156,8 +156,9 @@ sequenceDiagram
 - **Database:** Local MySQL 8.0 (or optional Docker via `docker/docker-compose.yml`)
 
 ### 1. Create Databases
-Run [`sql/00_create_databases.sql`](sql/00_create_databases.sql) in MySQL Workbench or CLI to create `employee_mgmt` and `employee_mgmt_test`.
-*(To inspect or manually execute the full standalone schema + seed data without starting Spring Boot, run [`sql/schema.sql`](sql/schema.sql).)*
+Run [`sql/00_create_databases.sql`](sql/00_create_databases.sql) in MySQL Workbench or CLI to create empty `employee_mgmt` and `employee_mgmt_test` schemas.
+
+> **Important (Flyway vs. Standalone `sql/schema.sql`):** [`sql/schema.sql`](sql/schema.sql) is provided for manual SQL inspection or running against a separate standalone database. **Do not execute `sql/schema.sql` on `employee_mgmt` before starting the Spring Boot app** — Flyway automatically applies `V1__init_schema.sql` and `V2__seed_data.sql` on an empty schema and will fail on a pre-populated schema without Flyway history (`baseline-on-migrate=false`).
 
 ### 2. Generate a 256-bit Base64 JWT Secret (PowerShell)
 ```powershell
@@ -201,7 +202,7 @@ docker compose -f docker/docker-compose.yml up -d
 ### 1. OpenAPI 3.1 / Swagger UI with Bearer JWT Auth
 ![Swagger UI Endpoints and Bearer Auth](docs/screenshots/01-swagger-ui.png)
 
-### 2. Automated Postman Security & CRUD Run (45/45 Assertions Passing)
+### 2. Automated Postman Security & CRUD Run (51/51 Assertions Passing)
 ![Postman Collection Runner Passing](docs/screenshots/02-postman-security-run.png)
 
 ### 3. JUnit 5 + MockMvc Integration Test Suite (`mvn clean test`)
@@ -217,7 +218,7 @@ docker compose -f docker/docker-compose.yml up -d
 - **Zero Lombok Architecture:** Uses Java 17 `record` DTOs and clean explicit JPA entities for full compatibility with modern JDKs (JDK 17–25) without annotation-processor fragility.
 - **Zero Hardcoded Secrets & Prod Profile Hardening:** `.env`, `application-local.yml`, and `application-test-local.yml` are gitignored; startup fails fast on weak (<256-bit) JWT secrets or unmodified `CHANGE_ME_` bootstrap passwords; `application-prod.yml` disables public Swagger UI and dev bootstrapping.
 - **Explicit Admin Role & Employee Linking:** `PATCH /api/v1/users/{id}/role` lets `ADMIN` promote roles and safely bind user accounts to employee records with `ROLE_CHANGED` auditing, eliminating unverified email auto-link BOLA risks.
-- **Instant Termination Deprovisioning:** Soft-deleting an employee atomically disables their linked `user_account` and revokes all active refresh tokens.
+- **Instant Termination Deprovisioning:** Soft-deleting an employee atomically disables their linked `user_account` and revokes all active refresh tokens without triggering false token-reuse alerts.
 - **N+1 Prevention, Cycle Detection & Search Guardrails:** `@EntityGraph` joins, ancestor-chain manager cycle detection (`A -> B -> A`), strict sort-field allowlists, escaped LIKE wildcards (`%`/`_`), and `MAX_PAGE_SIZE = 100`.
 
 ---
@@ -227,4 +228,4 @@ docker compose -f docker/docker-compose.yml up -d
 - **In-Process Lockout / No Distributed Rate Limiting:** Brute-force lockout is enforced per account in MySQL; a production deployment behind a load balancer should pair this with IP-based distributed rate limiting (e.g., Redis + Bucket4j or API Gateway WAF).
 - **Symmetric HS256 JWT Signing:** Currently uses a validated 256-bit HS256 secret; multi-service deployments should migrate to asymmetric RS256/ES256 with JWKS key rotation.
 - **No Scheduled Token Cleanup Job:** Expired and revoked `refresh_tokens` rows are retained for audit visibility; a scheduled `@Scheduled` purge job should archive/prune expired records in high-traffic environments.
-- **CORS & Edge Proxy Configuration:** Configured for API clients/Swagger/Postman with `server.forward-headers-strategy=framework`; browser SPA frontends require explicit CORS allowed origins.
+- **Reverse Proxy & CORS Configuration:** Client IPs are read from `getRemoteAddr()` by default; deployments behind a reverse proxy should configure `server.forward-headers-strategy=native` with `server.tomcat.remoteip.internal-proxies`, and browser SPA frontends will require explicit Spring Security CORS origins.

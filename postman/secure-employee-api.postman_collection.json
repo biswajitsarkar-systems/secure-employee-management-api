@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "a7f2c901-8b4d-4d6f-9c12-200000000001",
     "name": "Secure Employee Management REST API",
-    "description": "Automated end-to-end Postman test suite covering JWT authentication, refresh token rotation + reuse attack detection, brute-force account lockout (423), RBAC enforcement (401/403), dynamic JPA search filters, optimistic locking (409), soft delete, and RFC 7807 ProblemDetail responses.",
+    "description": "Automated end-to-end Postman test suite covering JWT authentication, refresh token rotation + reuse attack detection, brute-force account lockout (423), RBAC & admin role/link management (401/403/400/200), dynamic JPA search filters, optimistic locking (409), soft delete, and RFC 7807 ProblemDetail responses.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -30,12 +30,14 @@
                   "pm.test('Status code is 201 Created', () => pm.response.to.have.status(201));",
                   "pm.test('X-Correlation-ID header is present', () => pm.response.to.have.header('X-Correlation-ID'));",
                   "const data = pm.response.json();",
-                  "pm.test('Default role is EMPLOYEE and tokens issued', () => {",
+                  "pm.test('Default role is EMPLOYEE, unlinked, and tokens issued', () => {",
                   "    pm.expect(data.user.role).to.eql('EMPLOYEE');",
+                  "    pm.expect(data.user.employeeId).to.eql(null);",
                   "    pm.expect(data.accessToken).to.be.a('string').and.not.empty;",
                   "    pm.expect(data.refreshToken).to.be.a('string').and.not.empty;",
                   "});",
-                  "pm.environment.set('empAccessToken', data.accessToken);"
+                  "pm.environment.set('empAccessToken', data.accessToken);",
+                  "pm.environment.set('empUserId', data.user.id);"
                 ]
               }
             }
@@ -97,7 +99,8 @@
                   "});",
                   "pm.environment.set('accessToken', data.accessToken);",
                   "pm.environment.set('refreshToken', data.refreshToken);",
-                  "pm.environment.set('previousRefreshToken', data.refreshToken);"
+                  "pm.environment.set('previousRefreshToken', data.refreshToken);",
+                  "pm.environment.set('adminUserId', data.user.id);"
                 ]
               }
             }
@@ -670,7 +673,109 @@
           }
         },
         {
-          "name": "05. ADMIN View Security Audit Logs",
+          "name": "05. HR_MANAGER Blocked from Role Update (Negative - 403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403 Forbidden', () => pm.response.to.have.status(403));",
+                  "pm.test('ProblemDetail title is Forbidden', () => {",
+                  "    pm.expect(pm.response.json().title).to.eql('Forbidden');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{hrAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"HR_MANAGER\",\n  \"employeeId\": 10,\n  \"unlinkEmployee\": false\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/users/{{empUserId}}/role"
+          }
+        },
+        {
+          "name": "06. ADMIN Updates User Role & Links Employee (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test('Role updated to HR_MANAGER and linked to employee 10', () => {",
+                  "    pm.expect(data.role).to.eql('HR_MANAGER');",
+                  "    pm.expect(data.employeeId).to.eql(10);",
+                  "});",
+                  "// Release employee 10 link so repeated collection runs stay idempotent",
+                  "pm.sendRequest({",
+                  "    url: pm.environment.get('baseUrl') + '/api/v1/users/' + pm.environment.get('empUserId') + '/role',",
+                  "    method: 'PATCH',",
+                  "    header: {",
+                  "        'Authorization': 'Bearer ' + pm.environment.get('accessToken'),",
+                  "        'Content-Type': 'application/json'",
+                  "    },",
+                  "    body: {",
+                  "        mode: 'raw',",
+                  "        raw: JSON.stringify({ role: 'HR_MANAGER', unlinkEmployee: true })",
+                  "    }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"HR_MANAGER\",\n  \"employeeId\": 10,\n  \"unlinkEmployee\": false\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/users/{{empUserId}}/role"
+          }
+        },
+        {
+          "name": "07. ADMIN Self-Demotion Blocked (Negative - 400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400 Bad Request', () => pm.response.to.have.status(400));",
+                  "pm.test('ProblemDetail blocks administrator self-demotion', () => {",
+                  "    pm.expect(pm.response.json().detail.toLowerCase()).to.include('cannot demote');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"EMPLOYEE\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/users/{{adminUserId}}/role"
+          }
+        },
+        {
+          "name": "08. ADMIN View Security Audit Logs",
           "event": [
             {
               "listen": "test",
@@ -692,7 +797,7 @@
           }
         },
         {
-          "name": "06. Logout Active ADMIN Session",
+          "name": "09. Logout Active ADMIN Session",
           "event": [
             {
               "listen": "test",

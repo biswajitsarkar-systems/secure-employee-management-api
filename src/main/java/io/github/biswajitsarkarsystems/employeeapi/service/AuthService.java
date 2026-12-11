@@ -74,8 +74,6 @@ public class AuthService {
         account.setRole(Role.EMPLOYEE);
         account.setEnabled(true);
         account.setLastLoginAt(now);
-        // Security: Do NOT auto-link to an Employee record by unverified email.
-        // An administrator explicitly links accounts via PATCH /api/v1/users/{id}/role.
 
         UserAccount saved = userAccountRepository.save(account);
         String familyId = UUID.randomUUID().toString();
@@ -209,6 +207,16 @@ public class AuthService {
 
         UserAccount account = existingToken.getUserAccount();
 
+        // Check disabled/locked status BEFORE reuse detection so a terminated/disabled user's
+        // revoked token does not generate a misleading TOKEN_REUSE_DETECTED security alert.
+        if (!account.isEnabled() || account.isLockedAt(now)) {
+            if (!existingToken.isRevoked()) {
+                existingToken.setRevokedAt(now);
+                refreshTokenRepository.save(existingToken);
+            }
+            throw new InvalidTokenException("User account is disabled or locked.");
+        }
+
         if (existingToken.isRevoked()) {
             int revokedCount = refreshTokenRepository.revokeActiveTokensInFamily(
                     existingToken.getTokenFamilyId(), now);
@@ -229,12 +237,6 @@ public class AuthService {
             existingToken.setRevokedAt(now);
             refreshTokenRepository.save(existingToken);
             throw new InvalidTokenException("Refresh token has expired.");
-        }
-
-        if (!account.isEnabled() || account.isLockedAt(now)) {
-            existingToken.setRevokedAt(now);
-            refreshTokenRepository.save(existingToken);
-            throw new InvalidTokenException("User account is disabled or locked.");
         }
 
         String newRawRefreshToken = jwtService.generateOpaqueRefreshToken();
